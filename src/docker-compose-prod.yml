@@ -1,0 +1,92 @@
+# Docker Compose para produção - PGE Plataforma
+# Estrutura adaptada para integração com backend Django existente
+
+version: "3.9"
+name: plataforma-prod
+
+networks:
+  plataforma:
+    external: true
+
+volumes:
+  plataforma_db_prod:
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: plataforma_db_prod
+    environment:
+      POSTGRES_DB: plataforma
+      POSTGRES_USER: plataforma
+      POSTGRES_PASSWORD: plataforma
+      TZ: America/Sao_Paulo
+    volumes:
+      - plataforma_db_prod:/var/lib/postgresql/data
+    # Em prod normalmente não expor porta do DB
+    # ports:
+    #   - "5432:5432"
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plataforma"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  backend:
+    container_name: backend_plataforma_prod
+    build:
+      context: ./plataforma-backend
+      dockerfile: ./infra/docker/Dockerfile.prod
+    working_dir: /app
+    env_file:
+      - ./plataforma-backend/infra/.env/.env.prod
+    environment:
+      TZ: America/Sao_Paulo
+      DJANGO_DEBUG: "false"
+      # Em prod o backend deve escutar na porta 8000 do container
+      PORT: "8000"
+    # Command pode ser definido no Dockerfile.prod ou aqui
+    # command: bash -lc "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"
+    ports:
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health_check/execucao/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  frontend:
+    container_name: frontend_plataforma_prod
+    build:
+      context: .  # Frontend React está neste diretório
+      dockerfile: ./infra/docker/Dockerfile.prod
+      args:
+        # Build-time para React gerar os assets com a URL pública correta
+        REACT_APP_API_BASE_URL: ${REACT_APP_API_BASE_URL:-https://plataforma.sc.gov.br}
+        REACT_APP_AD_ENABLED: "true"
+        REACT_APP_AD_DOMAIN: "pge.sc.gov.br"
+    env_file:
+      - ./infra/.env/.env.prod
+    environment:
+      TZ: America/Sao_Paulo
+      # Em prod, Nginx serve na porta 3000 do container
+      PORT: "3000"
+      # Runtime env (se SSR fosse necessário)
+      REACT_APP_API_BASE_URL: ${REACT_APP_API_BASE_URL:-https://plataforma.sc.gov.br}
+    ports:
+      - "3001:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

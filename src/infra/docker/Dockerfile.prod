@@ -1,0 +1,74 @@
+# Dockerfile de produção para Frontend React/Vite
+# Multi-stage build para otimização
+
+# Stage 1: Build
+FROM node:18-alpine AS builder
+
+WORKDIR /app
+
+# Instalar dependências de sistema para build
+RUN apk add --no-cache \
+    curl \
+    git
+
+# Copiar arquivos de dependências
+COPY package*.json ./
+
+# Instalar dependências (apenas production)
+RUN npm ci --only=production && npm cache clean --force
+
+# Copiar código fonte
+COPY . .
+
+# Definir variáveis de ambiente para build
+ARG REACT_APP_API_BASE_URL
+ARG REACT_APP_AD_ENABLED
+ARG REACT_APP_AD_DOMAIN
+
+ENV REACT_APP_API_BASE_URL=$REACT_APP_API_BASE_URL
+ENV REACT_APP_AD_ENABLED=$REACT_APP_AD_ENABLED
+ENV REACT_APP_AD_DOMAIN=$REACT_APP_AD_DOMAIN
+ENV NODE_ENV=production
+
+# Build da aplicação
+RUN npm run build
+
+# Stage 2: Produção com Nginx
+FROM nginx:alpine AS production
+
+# Instalar curl para health check
+RUN apk add --no-cache curl
+
+# Copiar configuração customizada do Nginx
+COPY infra/docker/nginx.prod.conf /etc/nginx/nginx.conf
+
+# Copiar build da aplicação
+COPY --from=builder /app/dist /usr/share/nginx/html
+
+# Criar diretórios necessários para Nginx
+RUN mkdir -p /var/cache/nginx/client_temp \
+    /var/cache/nginx/proxy_temp \
+    /var/cache/nginx/fastcgi_temp \
+    /var/cache/nginx/uwsgi_temp \
+    /var/cache/nginx/scgi_temp
+
+# Alterar ownership para usuário nginx
+RUN chown -R nginx:nginx /var/cache/nginx \
+    /usr/share/nginx/html \
+    /etc/nginx
+
+# Definir timezone
+ENV TZ=America/Sao_Paulo
+
+# Expor porta
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+    CMD curl -f http://localhost:3000/health || exit 1
+
+# Usar usuário nginx
+USER nginx
+
+# Iniciar Nginx
+CMD ["nginx", "-g", "daemon off;"]

@@ -1,0 +1,93 @@
+# Docker Compose para desenvolvimento - PGE Plataforma
+# Estrutura adaptada para integração com backend Django existente
+
+version: "3.9"
+name: plataforma-dev
+
+networks:
+  plataforma:
+    external: true
+
+volumes:
+  plataforma_db_dev:
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: plataforma_db_dev
+    environment:
+      POSTGRES_DB: plataforma
+      POSTGRES_USER: plataforma
+      POSTGRES_PASSWORD: plataforma
+      TZ: America/Sao_Paulo
+    volumes:
+      - plataforma_db_dev:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plataforma"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    # Nome do serviço é "backend" (DNS interno usado pelo frontend)
+    container_name: backend_plataforma_dev
+    build:
+      context: ./plataforma-backend
+      dockerfile: infra/docker/Dockerfile.dev
+    working_dir: /app
+    volumes:
+      - ./plataforma-backend:/app
+    # .env.dev deve conter Django, DB, LDAP etc.
+    env_file:
+      - ./plataforma-backend/infra/.env/.env.dev
+    environment:
+      TZ: America/Sao_Paulo
+      # Garanta que o DEBUG esteja ligado em dev
+      DJANGO_DEBUG: "true"
+    command: bash -lc "pip install -r infra/docker/requirements.txt && python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    ports:
+      # Dev: app escuta 8000 no container; expõe 8001 no host
+      - "8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health_check/execucao/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  frontend:
+    container_name: frontend_plataforma_dev
+    build:
+      context: .  # Frontend React está neste diretório
+      dockerfile: ./infra/docker/Dockerfile.dev
+    working_dir: /app
+    volumes:
+      - .:/app
+      - /app/node_modules  # Named volume para performance
+    env_file:
+      - ./infra/.env/.env.dev
+    environment:
+      TZ: America/Sao_Paulo
+      PORT: "3000"
+      # Em dev, o backend escuta 8000 dentro da rede; use o NOME DO SERVIÇO
+      REACT_APP_API_BASE_URL: http://backend:8000
+    ports:
+      # Padrão PGE dev: frontend roda na 3001
+      - "3001:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [plataforma]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s

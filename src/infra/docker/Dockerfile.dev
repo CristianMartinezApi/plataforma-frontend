@@ -1,0 +1,33 @@
+# Dockerfile de desenvolvimento para Frontend React/Vite
+# Usado pelo docker-compose-dev.yml
+
+FROM node:18-alpine
+
+WORKDIR /app
+
+# Instalar dependências de sistema necessárias
+RUN apk add --no-cache \
+    curl \
+    git
+
+# Copiar package.json e package-lock.json
+COPY package*.json ./
+
+# Instalar dependências
+RUN npm ci
+
+# Copiar código fonte
+COPY . .
+
+# Expor porta do Vite dev server
+EXPOSE 3000
+
+# Definir timezone
+ENV TZ=America/Sao_Paulo
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:3000/ || exit 1
+
+# Comando para desenvolvimento com hot reload
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "3000"]
